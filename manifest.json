@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Quick Tab Mover",
+  "description": "Alt+M で現在タブを別ウィンドウへ移動・分離する",
+  "version": "1.0.0",
+  "permissions": ["tabs", "windows"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "commands": {
+    "quick-tab-mover": {
+      "suggested_key": {
+        "default": "Alt+M"
+      },
+      "description": "Quick Tab Mover を起動"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content/content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

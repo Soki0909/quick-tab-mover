@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quick Tab Mover</title>
+    <link rel="stylesheet" href="quickmove.css" />
+  </head>
+  <body>
+    <main class="quickmove" aria-label="Quick Tab Mover Popup">
+      <header class="quickmove-header">
+        <h1>Quick Tab Mover</h1>
+        <p>↑↓ / 1..9 で選択、Enterで実行、Escで終了</p>
+      </header>
+
+      <section id="target-list" class="target-list" aria-label="移動先一覧"></section>
+      <section id="status" class="status" aria-live="polite">loading...</section>
+    </main>
+
+    <script src="quickmove.js"></script>
+  </body>
+</html>
