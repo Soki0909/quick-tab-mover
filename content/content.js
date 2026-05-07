@@ -3,10 +3,9 @@
 
   // ─── 定数 ─────────────────────────────────────────
   const MESSAGE_TYPES = {
-    LIST_TARGET_WINDOWS:    "LIST_TARGET_WINDOWS",
     MOVE_TAB:               "MOVE_TAB",
     OPEN_QUICK_MOVE_OVERLAY:"OPEN_QUICK_MOVE_OVERLAY",
-    LIST_ALL_TABS:          "LIST_ALL_TABS",
+    LIST_ALL_DATA:          "LIST_ALL_DATA",  // Section A + B を一括取得
     JUMP_TO_TAB:            "JUMP_TO_TAB"
   };
 
@@ -14,12 +13,17 @@
   /** a-z → index 0-25、A-Z → index 26-51 の 52 キー */
   const TAB_JUMP_KEYS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
+  // Section A 行スタイル定数（再構築を避けるため定数化）
+  const STYLE_ROW_BASE     = "padding:8px 10px;border:1px solid #2f3f55;border-radius:6px;margin-bottom:6px;";
+  const STYLE_TITLE_BASE   = "font-size:11px;margin-top:3px;padding-left:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+
   // ─── 状態 ─────────────────────────────────────────
   const overlayState = {
     isOpen:        false,
     root:          null,
     // Section A DOM
     list:          null,
+    rowEls:        [],    // 行要素キャッシュ（差分更新用）
     // Section B DOM
     tabList:       null,
     searchInput:   null,
@@ -61,43 +65,92 @@
     return title.length > 60 ? `${title.slice(0, 57)}...` : title;
   }
 
+  /**
+   * 関数をデバウンスする（高速連続呼び出し時の無駄な処理を削減）。
+   * @param {Function} fn
+   * @param {number} ms
+   * @returns {Function}
+   */
+  function debounce(fn, ms) {
+    let timer = null;
+    return function (...args) {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn.apply(this, args), ms);
+    };
+  }
+
   // ─── Section A: ウィンドウ候補の描画 ───────────────
-  function renderOverlayTargets() {
+  /**
+   * 全行を DocumentFragment でバッチ構築し一括 DOM 挿入する。
+   * データ更新時のみ呼ぶ。選択変更は updateTargetSelection() を使う。
+   */
+  function buildTargetRows() {
     if (!overlayState.list) return;
-    overlayState.list.textContent = "";
+    const frag = document.createDocumentFragment();
+    overlayState.rowEls = [];
 
     for (let i = 0; i < overlayState.targets.length; i += 1) {
       const target     = overlayState.targets[i];
       const isSelected = i === overlayState.selectedIndex;
-      const row        = document.createElement("div");
+      const tabLabel   = typeof target.tabCount === "number" ? ` | tabs: ${target.tabCount}` : "";
+
+      const row = document.createElement("div");
+      row.style.cssText  = STYLE_ROW_BASE;
+      row.style.background = isSelected ? "#1f2d40" : "#101822";
+      row.style.color      = isSelected ? "#dff0ff" : "#b5c7dc";
 
       const mainLine = document.createElement("div");
-      const tabLabel = typeof target.tabCount === "number" ? ` | tabs: ${target.tabCount}` : "";
       mainLine.textContent = `${isSelected ? ">" : " "} ${i + 1}. ${target.label}${tabLabel}`;
       row.appendChild(mainLine);
 
       if (target.activeTitle) {
         const titleLine = document.createElement("div");
         titleLine.textContent = `  📄 ${target.activeTitle}`;
-        titleLine.style.cssText = "font-size:11px;margin-top:3px;padding-left:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
-        titleLine.style.color = isSelected ? "#8fcbe8" : "#5a7a94";
+        titleLine.style.cssText = STYLE_TITLE_BASE;
+        titleLine.style.color   = isSelected ? "#8fcbe8" : "#5a7a94";
         row.appendChild(titleLine);
       }
 
-      row.style.cssText = "padding:8px 10px;border:1px solid #2f3f55;border-radius:6px;margin-bottom:6px;";
+      frag.appendChild(row);
+      overlayState.rowEls.push(row);
+    }
+
+    overlayState.list.textContent = "";
+    overlayState.list.appendChild(frag);
+  }
+
+  /**
+   * 選択変更時に前後の 2 行だけスタイルを差分更新する（全行再構築なし）。
+   * @param {number} prevIndex
+   * @param {number} nextIndex
+   */
+  function updateTargetSelection(prevIndex, nextIndex) {
+    const applyStyle = (index, isSelected) => {
+      const row    = overlayState.rowEls[index];
+      const target = overlayState.targets[index];
+      if (!row || !target) return;
+      const tabLabel = typeof target.tabCount === "number" ? ` | tabs: ${target.tabCount}` : "";
       row.style.background = isSelected ? "#1f2d40" : "#101822";
       row.style.color      = isSelected ? "#dff0ff" : "#b5c7dc";
-      overlayState.list.appendChild(row);
-    }
+      if (row.firstChild) {
+        row.firstChild.textContent = `${isSelected ? ">" : " "} ${index + 1}. ${target.label}${tabLabel}`;
+      }
+      if (row.children[1]) {
+        row.children[1].style.color = isSelected ? "#8fcbe8" : "#5a7a94";
+      }
+    };
+    applyStyle(prevIndex, false);
+    applyStyle(nextIndex, true);
   }
 
   // ─── Section B: タブ一覧の描画 ─────────────────────
   /**
    * allTabWindows と searchQuery を元に Section B を再描画し、keyMap を更新する。
+   * DocumentFragment でバッチ挿入してリフロー回数を削減する。
    */
   function renderTabList() {
     if (!overlayState.tabList) return;
-    overlayState.tabList.textContent = "";
+    const frag = document.createDocumentFragment();
     overlayState.keyMap = {};
 
     const query  = overlayState.searchQuery.toLowerCase();
@@ -117,7 +170,7 @@
       winHeader.style.cssText = "font-size:11px;font-weight:700;padding:4px 6px;margin-bottom:4px;letter-spacing:0.04em;";
       winHeader.style.color   = winGroup.isCurrent ? "#5bbcf7" : "#5a7a94";
       winHeader.textContent   = `▶ Window ${winGroup.windowId}${winGroup.isCurrent ? " (current)" : ""}`;
-      overlayState.tabList.appendChild(winHeader);
+      frag.appendChild(winHeader);
 
       for (const tab of filteredTabs) {
         if (keyIndex >= TAB_JUMP_KEYS.length) break;
@@ -129,7 +182,7 @@
         const row = document.createElement("div");
         row.style.cssText = "display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;margin-bottom:3px;background:rgba(13,26,20,0.8);";
 
-        // Phase 2: ファビコン
+        // ファビコン
         if (tab.favIconUrl) {
           const favicon = document.createElement("img");
           favicon.src   = tab.favIconUrl;
@@ -154,22 +207,25 @@
         titleNode.textContent   = (tab.active ? "★ " : "") + truncate(tab.title);
         row.appendChild(titleNode);
 
-        overlayState.tabList.appendChild(row);
+        frag.appendChild(row);
       }
 
       // ウィンドウ区切り
       const sep = document.createElement("div");
       sep.style.cssText = "height:1px;background:#1a4030;margin:6px 0;";
       sep.setAttribute("aria-hidden", "true");
-      overlayState.tabList.appendChild(sep);
+      frag.appendChild(sep);
     }
 
     if (!anyShown) {
       const empty = document.createElement("p");
       empty.style.cssText = "color:#5a7a94;font-size:12px;padding:8px 6px;margin:0;";
       empty.textContent   = "（一致するタブがありません）";
-      overlayState.tabList.appendChild(empty);
+      frag.appendChild(empty);
     }
+
+    overlayState.tabList.textContent = "";
+    overlayState.tabList.appendChild(frag);
   }
 
   // ─── DOM 生成 ─────────────────────────────────────
@@ -198,7 +254,7 @@
     panel.setAttribute("aria-label", "Quick Tab Mover");
     panel.style.cssText = [
       "width:min(720px,calc(100vw - 32px))",
-      "max-height:88vh",
+      "max-height:96vh",
       "display:flex",
       "flex-direction:column",
       "gap:10px",
@@ -232,7 +288,7 @@
     secAHeader.appendChild(secAHelp);
 
     const list = document.createElement("div");
-    list.style.cssText = "padding:8px 10px;max-height:180px;overflow-y:auto;";
+    list.style.cssText = "padding:8px 10px;max-height:240px;overflow-y:auto;";
 
     secA.appendChild(secAHeader);
     secA.appendChild(list);
@@ -253,7 +309,7 @@
     secBHeader.appendChild(secBTitle);
     secBHeader.appendChild(secBHelp);
 
-    /* Phase 2: 検索ボックス */
+    /* 検索ボックス */
     const searchWrap = document.createElement("div");
     searchWrap.style.cssText = "padding:6px 10px 2px;flex-shrink:0;";
     const searchInput = document.createElement("input");
@@ -297,11 +353,11 @@
     overlayState.searchInput = searchInput;
     overlayState.status      = status;
 
-    /* Phase 2: 検索ボックスのイベント */
-    searchInput.addEventListener("input", () => {
+    /* 検索ボックスのイベント（デバウンス 80ms で連続入力を間引く） */
+    searchInput.addEventListener("input", debounce(() => {
       overlayState.searchQuery = searchInput.value;
       renderTabList();
-    });
+    }, 80));
 
     searchInput.addEventListener("keydown", (event) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeOverlay(); }
@@ -322,10 +378,11 @@
   // ─── オーバーレイ開閉 ────────────────────────────
   function closeOverlay() {
     if (overlayState.root && overlayState.root.parentNode) {
-      overlayState.root.parentNode.removeChild(overlayState.root);
+      overlayState.root.remove();
     }
     overlayState.isOpen        = false;
     overlayState.targets       = [];
+    overlayState.rowEls        = [];
     overlayState.selectedIndex = 0;
     overlayState.allTabWindows = [];
     overlayState.keyMap        = {};
@@ -346,52 +403,46 @@
       overlayState.searchQuery       = "";
     }
     overlayState.isOpen = true;
-    // Section A と Section B を並行ロード
-    Promise.all([loadOverlayTargets(), loadAllTabs()]).catch(() => {});
+    // Section A + B を 1 往復で一括ロード
+    loadAllData().catch(() => {});
   }
 
-  // ─── データ取得 ───────────────────────────────────
-  async function loadOverlayTargets() {
-    setOverlayStatus("loading window targets...");
+  // ─── データ取得（1 往復で Section A + B を同時取得）────
+  async function loadAllData() {
+    setOverlayStatus("loading...");
     overlayState.busy = true;
 
     try {
-      const response = await sendMessage({ type: MESSAGE_TYPES.LIST_TARGET_WINDOWS });
+      const response = await sendMessage({ type: MESSAGE_TYPES.LIST_ALL_DATA });
+
       if (!response || !response.ok) {
         overlayState.targets       = [{ mode: "new-window", label: "Create new window", tabCount: 1 }];
         overlayState.selectedIndex = 0;
-        renderOverlayTargets();
-        setOverlayStatus(response ? response.message : "ERR: failed to load targets", true);
+        buildTargetRows();
+        setOverlayStatus(response ? response.message : "ERR: failed to load data", true);
         return;
       }
-      const list = Array.isArray(response.data && response.data.targets) ? response.data.targets : [];
-      overlayState.targets       = list.concat([{ mode: "new-window", label: "Create new window", tabCount: 1 }]);
+
+      const data = response.data || {};
+
+      // Section A
+      const targetList = Array.isArray(data.targets) ? data.targets : [];
+      overlayState.targets       = targetList.concat([{ mode: "new-window", label: "Create new window", tabCount: 1 }]);
       overlayState.selectedIndex = 0;
-      renderOverlayTargets();
+      buildTargetRows();
+
+      // Section B
+      overlayState.allTabWindows = Array.isArray(data.windows) ? data.windows : [];
+      renderTabList();
+
+      setOverlayStatus("ready");
     } catch (error) {
       overlayState.targets       = [{ mode: "new-window", label: "Create new window", tabCount: 1 }];
       overlayState.selectedIndex = 0;
-      renderOverlayTargets();
+      buildTargetRows();
       setOverlayStatus(`ERR: ${error.message}`, true);
     } finally {
       overlayState.busy = false;
-    }
-  }
-
-  async function loadAllTabs() {
-    try {
-      const response = await sendMessage({ type: MESSAGE_TYPES.LIST_ALL_TABS });
-      if (!response || !response.ok) {
-        setOverlayStatus(response ? response.message : "ERR: tab list failed", true);
-        return;
-      }
-      overlayState.allTabWindows = Array.isArray(response.data && response.data.windows)
-        ? response.data.windows
-        : [];
-      renderTabList();
-      setOverlayStatus("ready");
-    } catch (error) {
-      setOverlayStatus(`ERR: ${error.message}`, true);
     }
   }
 
@@ -399,15 +450,17 @@
   function moveSelection(delta) {
     const total = overlayState.targets.length;
     if (total === 0) return;
-    overlayState.selectedIndex = (overlayState.selectedIndex + delta + total) % total;
-    renderOverlayTargets();
+    const prev = overlayState.selectedIndex;
+    overlayState.selectedIndex = (prev + delta + total) % total;
+    updateTargetSelection(prev, overlayState.selectedIndex);
   }
 
   function pickByNumberKey(key) {
     const index = Number.parseInt(key, 10) - 1;
     if (!Number.isInteger(index) || index < 0 || index >= overlayState.targets.length) return;
+    const prev = overlayState.selectedIndex;
     overlayState.selectedIndex = index;
-    renderOverlayTargets();
+    if (prev !== index) updateTargetSelection(prev, index);
   }
 
   async function executeSelectedTarget() {

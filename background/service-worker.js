@@ -5,7 +5,8 @@ const MESSAGE_TYPES = {
   MOVE_TAB:               "MOVE_TAB",
   OPEN_QUICK_MOVE_OVERLAY:"OPEN_QUICK_MOVE_OVERLAY",
   LIST_ALL_TABS:          "LIST_ALL_TABS",
-  JUMP_TO_TAB:            "JUMP_TO_TAB"
+  JUMP_TO_TAB:            "JUMP_TO_TAB",
+  LIST_ALL_DATA:          "LIST_ALL_DATA"  // Section A + B を一括取得（往復削減）
 };
 
 const QUICK_MOVE_COMMAND  = "quick-tab-mover";
@@ -260,7 +261,23 @@ async function openQuickMoverPopup(tabId) {
   if (Number.isInteger(tabId)) params.set("tabId", String(tabId));
   const base = chrome.runtime.getURL(QUICK_MOVE_POPUP_URL);
   const url  = params.toString() ? `${base}?${params}` : base;
-  await chrome.windows.create({ type: "popup", url, width: 560, height: 640, focused: true });
+
+  // 現在ウィンドウのサイズを取得し、それを超えないようにポップアップサイズを決定する
+  const DEFAULT_WIDTH  = 760;
+  const DEFAULT_HEIGHT = 880;
+  let popupWidth  = DEFAULT_WIDTH;
+  let popupHeight = DEFAULT_HEIGHT;
+  try {
+    const currentWin = await chrome.windows.getLastFocused({ populate: false });
+    if (currentWin && typeof currentWin.width === "number" && currentWin.width > 0) {
+      popupWidth  = Math.min(DEFAULT_WIDTH,  currentWin.width);
+      popupHeight = Math.min(DEFAULT_HEIGHT, currentWin.height);
+    }
+  } catch (_) {
+    // 取得失敗時はデフォルト値を使用
+  }
+
+  await chrome.windows.create({ type: "popup", url, width: popupWidth, height: popupHeight, focused: true });
 }
 
 /**
@@ -299,9 +316,80 @@ async function openQuickMoverByShortcut() {
  * @param {{type:string,payload?:object}} message
  * @returns {Promise<{ok:boolean,message:string,data:object}>}
  */
+/**
+ * Section A（ウィンドウ候補）と Section B（全タブ）を一括取得する。
+ * chrome.windows.getAll を 1 回だけ呼ぶことで往復コストを半減する。
+ * @param {{tabId?:number}} payload
+ * @returns {Promise<{ok:boolean,message:string,data:object}>}
+ */
+async function listAllData(payload = {}) {
+  let sourceTab = null;
+  const sourceTabId = payload && payload.tabId;
+  if (Number.isInteger(sourceTabId)) {
+    try { sourceTab = await chrome.tabs.get(sourceTabId); } catch (_) {}
+  }
+  if (!sourceTab || typeof sourceTab.windowId !== "number") {
+    sourceTab = await getCurrentActiveTab();
+  }
+
+  const currentWindowId = sourceTab.windowId;
+  const windows = await chrome.windows.getAll({ populate: true });
+
+  const targets    = [];
+  const allWindows = [];
+
+  for (const win of windows) {
+    if (!win) continue;
+    const isPopup = isQuickMoverPopupWindow(win);
+
+    // Section B: QuickMover 自身を除いた全ウィンドウ
+    if (!isPopup) {
+      const tabs = Array.isArray(win.tabs)
+        ? win.tabs
+            .filter((t) => t && typeof t.id === "number")
+            .map((t) => ({
+              tabId:      t.id,
+              title:      t.title || "(no title)",
+              favIconUrl: typeof t.favIconUrl === "string" ? t.favIconUrl : "",
+              active:     t.active === true,
+              index:      t.index
+            }))
+        : [];
+      allWindows.push({ windowId: win.id, isCurrent: win.id === currentWindowId, tabs });
+    }
+
+    // Section A: 現在ウィンドウと QuickMover 自身を除いた候補
+    if (!isPopup && win.id !== currentWindowId) {
+      const tabCount  = Array.isArray(win.tabs) ? win.tabs.length : 0;
+      const activeTab = Array.isArray(win.tabs) ? win.tabs.find((t) => t && t.active) : null;
+      const rawTitle  = (activeTab && activeTab.title) ? activeTab.title : "";
+      const activeTitle = rawTitle.length > 50 ? `${rawTitle.slice(0, 47)}...` : rawTitle;
+      targets.push({
+        mode: "existing",
+        windowId: win.id,
+        tabCount,
+        activeTitle,
+        label: `W${win.id}${win.focused ? " (focused)" : ""}`
+      });
+    }
+  }
+
+  allWindows.sort((a, b) => a.windowId - b.windowId);
+
+  return createResponse(true, "OK: all data loaded", {
+    currentWindowId,
+    sourceTabId: sourceTab.id,
+    targets,
+    windows: allWindows
+  });
+}
+
 async function handleMessage(message) {
   const type = message && message.type;
 
+  if (type === MESSAGE_TYPES.LIST_ALL_DATA) {
+    return listAllData(message.payload || {});
+  }
   if (type === MESSAGE_TYPES.LIST_TARGET_WINDOWS) {
     return listTargetWindows(message.payload || {});
   }

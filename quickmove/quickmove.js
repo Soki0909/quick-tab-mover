@@ -3,32 +3,32 @@
 
   // ─── 定数 ─────────────────────────────────────────
   const MESSAGE_TYPES = {
-    LIST_TARGET_WINDOWS: "LIST_TARGET_WINDOWS",
-    MOVE_TAB:            "MOVE_TAB",
-    LIST_ALL_TABS:       "LIST_ALL_TABS",
-    JUMP_TO_TAB:         "JUMP_TO_TAB"
+    MOVE_TAB:      "MOVE_TAB",
+    LIST_ALL_DATA: "LIST_ALL_DATA",  // Section A + B を一括取得
+    JUMP_TO_TAB:   "JUMP_TO_TAB"
   };
 
   /** a-z → index 0-25、A-Z → index 26-51 の 52 キー */
   const TAB_JUMP_KEYS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
   // ─── DOM 参照 ─────────────────────────────────────
-  const listNode   = document.getElementById("target-list");
+  const listNode    = document.getElementById("target-list");
   const tabListNode = document.getElementById("tab-list");
-  const statusNode = document.getElementById("status");
-  const searchNode = document.getElementById("tab-search");
+  const statusNode  = document.getElementById("status");
+  const searchNode  = document.getElementById("tab-search");
 
   // ─── 状態 ─────────────────────────────────────────
   const state = {
-    tabId:          null,    // 操作元タブ ID
+    tabId:         null,   // 操作元タブ ID
     // Section A
-    targets:        [],      // ウィンドウ候補
-    selectedIndex:  0,
+    targets:       [],
+    rowEls:        [],     // 行要素キャッシュ（差分更新用）
+    selectedIndex: 0,
     // Section B
-    allTabWindows:  [],      // { windowId, isCurrent, tabs[] }
-    keyMap:         {},      // key -> { tabId, windowId }
-    searchQuery:    "",      // Phase 2: 検索文字列
-    busy:           false
+    allTabWindows: [],
+    keyMap:        {},
+    searchQuery:   "",
+    busy:          false
   };
 
   // ─── ユーティリティ ───────────────────────────────
@@ -63,13 +63,35 @@
     return title.length > 60 ? `${title.slice(0, 57)}...` : title;
   }
 
+  /**
+   * 関数をデバウンスする（高速連続呼び出し時の無駄な処理を削減）。
+   * @param {Function} fn
+   * @param {number} ms
+   * @returns {Function}
+   */
+  function debounce(fn, ms) {
+    let timer = null;
+    return function (...args) {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn.apply(this, args), ms);
+    };
+  }
+
   // ─── Section A: ウィンドウ候補の描画 ───────────────
-  function renderTargets() {
-    listNode.textContent = "";
+  /**
+   * 全行を DocumentFragment でバッチ構築し一括 DOM 挿入する。
+   * データ更新時のみ呼ぶ。選択変更は updateTargetSelection() を使う。
+   */
+  function buildTargetRows() {
+    const frag = document.createDocumentFragment();
+    state.rowEls = [];
+
     for (let i = 0; i < state.targets.length; i += 1) {
       const target = state.targets[i];
-      const row    = document.createElement("div");
-      row.className = `target-item${i === state.selectedIndex ? " active" : ""}`;
+      const isSelected = i === state.selectedIndex;
+
+      const row = document.createElement("div");
+      row.className = `target-item${isSelected ? " active" : ""}`;
       row.setAttribute("role", "listitem");
 
       const indexNode = document.createElement("span");
@@ -94,22 +116,40 @@
         row.appendChild(titleNode);
       }
 
-      listNode.appendChild(row);
+      frag.appendChild(row);
+      state.rowEls.push(row);
     }
+
+    listNode.textContent = "";
+    listNode.appendChild(frag);
+  }
+
+  /**
+   * 選択変更時に前後の 2 行だけクラスを差分更新する（全行再構築なし）。
+   * @param {number} prevIndex
+   * @param {number} nextIndex
+   */
+  function updateTargetSelection(prevIndex, nextIndex) {
+    const prev = state.rowEls[prevIndex];
+    const next = state.rowEls[nextIndex];
+    if (prev) prev.classList.remove("active");
+    if (next) next.classList.add("active");
   }
 
   function pickByNumber(key) {
     const index = Number.parseInt(key, 10) - 1;
     if (!Number.isInteger(index) || index < 0 || index >= state.targets.length) return;
+    const prev = state.selectedIndex;
     state.selectedIndex = index;
-    renderTargets();
+    if (prev !== index) updateTargetSelection(prev, index);
   }
 
   function moveSelection(delta) {
     if (state.targets.length === 0) return;
     const total = state.targets.length;
-    state.selectedIndex = (state.selectedIndex + delta + total) % total;
-    renderTargets();
+    const prev  = state.selectedIndex;
+    state.selectedIndex = (prev + delta + total) % total;
+    updateTargetSelection(prev, state.selectedIndex);
   }
 
   async function executeSelection() {
@@ -139,52 +179,20 @@
     }
   }
 
-  async function loadTargets() {
-    setStatus("loading...");
-    state.busy = true;
-
-    try {
-      const response = await sendMessage({
-        type: MESSAGE_TYPES.LIST_TARGET_WINDOWS,
-        payload: { tabId: state.tabId }
-      });
-
-      if (!response || !response.ok) {
-        setStatus(response ? response.message : "ERR: failed to load targets", true);
-        state.targets = [{ mode: "new-window", label: "Create new window", tabCount: 1 }];
-        state.selectedIndex = 0;
-        renderTargets();
-        return;
-      }
-
-      const targets = Array.isArray(response.data && response.data.targets) ? response.data.targets : [];
-      state.targets       = targets.concat([{ mode: "new-window", label: "Create new window", tabCount: 1 }]);
-      state.selectedIndex = 0;
-      renderTargets();
-    } catch (error) {
-      state.targets       = [{ mode: "new-window", label: "Create new window", tabCount: 1 }];
-      state.selectedIndex = 0;
-      renderTargets();
-      setStatus(`ERR: ${error.message}`, true);
-    } finally {
-      state.busy = false;
-    }
-  }
-
   // ─── Section B: タブ一覧の描画 ─────────────────────
   /**
    * allTabWindows と searchQuery を元に Section B を再描画し、keyMap を更新する。
+   * DocumentFragment でバッチ挿入してリフロー回数を削減する。
    */
   function renderTabList() {
-    tabListNode.textContent = "";
+    const frag = document.createDocumentFragment();
     state.keyMap = {};
 
-    const query   = state.searchQuery.toLowerCase();
-    let keyIndex  = 0;
-    let anyShown  = false;
+    const query  = state.searchQuery.toLowerCase();
+    let keyIndex = 0;
+    let anyShown = false;
 
     for (const winGroup of state.allTabWindows) {
-      // 検索にマッチするタブだけ抽出
       const filteredTabs = winGroup.tabs.filter((t) =>
         query === "" || t.title.toLowerCase().includes(query)
       );
@@ -194,12 +202,11 @@
 
       // ウィンドウ見出し
       const winHeader = document.createElement("div");
-      winHeader.className = `tab-win-header${winGroup.isCurrent ? " is-current" : ""}`;
+      winHeader.className   = `tab-win-header${winGroup.isCurrent ? " is-current" : ""}`;
       winHeader.textContent = `▶ Window ${winGroup.windowId}${winGroup.isCurrent ? " (current)" : ""}`;
-      tabListNode.appendChild(winHeader);
+      frag.appendChild(winHeader);
 
       for (const tab of filteredTabs) {
-        // 52 件上限（キーが尽きたら表示しない）
         if (keyIndex >= TAB_JUMP_KEYS.length) break;
 
         const key = TAB_JUMP_KEYS[keyIndex];
@@ -210,14 +217,13 @@
         row.className = "tab-row";
         row.setAttribute("role", "listitem");
 
-        // Phase 2: ファビコン
+        // ファビコン
         if (tab.favIconUrl) {
           const favicon = document.createElement("img");
           favicon.className = "tab-favicon";
           favicon.src       = tab.favIconUrl;
           favicon.alt       = "";
           favicon.setAttribute("aria-hidden", "true");
-          // 読み込みエラー時は非表示
           favicon.addEventListener("error", () => { favicon.style.display = "none"; });
           row.appendChild(favicon);
         }
@@ -234,48 +240,70 @@
         titleNode.textContent = (tab.active ? "★ " : "") + truncate(tab.title);
         row.appendChild(titleNode);
 
-        tabListNode.appendChild(row);
+        frag.appendChild(row);
       }
 
       // ウィンドウ間区切り
       const sep = document.createElement("div");
       sep.className = "tab-win-sep";
       sep.setAttribute("aria-hidden", "true");
-      tabListNode.appendChild(sep);
+      frag.appendChild(sep);
     }
 
     if (!anyShown) {
       const empty = document.createElement("p");
-      empty.style.cssText = "color: #5a7a94; font-size: 12px; padding: 8px 6px; margin: 0;";
+      empty.style.cssText = "color:#5a7a94;font-size:12px;padding:8px 6px;margin:0;";
       empty.textContent   = "（一致するタブがありません）";
-      tabListNode.appendChild(empty);
+      frag.appendChild(empty);
     }
+
+    tabListNode.textContent = "";
+    tabListNode.appendChild(frag);
   }
 
-  async function loadAllTabs() {
+  // ─── データ取得（1 往復で Section A + B を同時取得）────
+  async function loadAllData() {
+    setStatus("loading...");
+    state.busy = true;
+
     try {
       const response = await sendMessage({
-        type: MESSAGE_TYPES.LIST_ALL_TABS,
+        type: MESSAGE_TYPES.LIST_ALL_DATA,
         payload: { tabId: state.tabId }
       });
+
       if (!response || !response.ok) {
-        setStatus(response ? response.message : "ERR: tab list failed", true);
+        state.targets       = [{ mode: "new-window", label: "Create new window", tabCount: 1 }];
+        state.selectedIndex = 0;
+        buildTargetRows();
+        setStatus(response ? response.message : "ERR: failed to load data", true);
         return;
       }
-      state.allTabWindows = Array.isArray(response.data && response.data.windows)
-        ? response.data.windows
-        : [];
+
+      const data = response.data || {};
+
+      // Section A
+      const targetList = Array.isArray(data.targets) ? data.targets : [];
+      state.targets       = targetList.concat([{ mode: "new-window", label: "Create new window", tabCount: 1 }]);
+      state.selectedIndex = 0;
+      buildTargetRows();
+
+      // Section B
+      state.allTabWindows = Array.isArray(data.windows) ? data.windows : [];
       renderTabList();
+
       setStatus("ready");
     } catch (error) {
+      state.targets       = [{ mode: "new-window", label: "Create new window", tabCount: 1 }];
+      state.selectedIndex = 0;
+      buildTargetRows();
       setStatus(`ERR: ${error.message}`, true);
+    } finally {
+      state.busy = false;
     }
   }
 
-  /**
-   * キーに対応するタブへジャンプする。
-   * @param {string} key
-   */
+  // ─── Section B 操作 ─────────────────────────────
   async function jumpToTabByKey(key) {
     if (state.busy) return;
     const target = state.keyMap[key];
@@ -301,16 +329,15 @@
     }
   }
 
-  // ─── Phase 2: インクリメンタルサーチ ──────────────
-  searchNode.addEventListener("input", () => {
+  // ─── インクリメンタルサーチ（デバウンス 80ms）────────
+  searchNode.addEventListener("input", debounce(() => {
     state.searchQuery = searchNode.value;
     renderTabList();
-  });
+  }, 80));
 
   // 検索ボックス内では a-z/A-Z をジャンプキーとして使わない
   searchNode.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.preventDefault(); window.close(); }
-    // Enter で先頭ヒットにジャンプ
     if (event.key === "Enter") {
       event.preventDefault();
       const firstKey = Object.keys(state.keyMap)[0];
@@ -325,11 +352,7 @@
 
     const key = event.key;
 
-    if (key === "Escape") {
-      event.preventDefault();
-      window.close();
-      return;
-    }
+    if (key === "Escape") { event.preventDefault(); window.close(); return; }
 
     // Section A 操作
     if (key === "ArrowUp")   { event.preventDefault(); moveSelection(-1); return; }
@@ -346,6 +369,6 @@
 
   // ─── 初期化 ───────────────────────────────────────
   state.tabId = readTabIdFromQuery();
-  // Section A と Section B を並行ロード
-  Promise.all([loadTargets(), loadAllTabs()]).catch(() => {});
+  // Section A + B を 1 往復で一括ロード
+  loadAllData().catch(() => {});
 })();
