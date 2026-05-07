@@ -1,9 +1,11 @@
 "use strict";
 
 const MESSAGE_TYPES = {
-  LIST_TARGET_WINDOWS: "LIST_TARGET_WINDOWS",
-  MOVE_TAB: "MOVE_TAB",
-  OPEN_QUICK_MOVE_OVERLAY: "OPEN_QUICK_MOVE_OVERLAY"
+  LIST_TARGET_WINDOWS:    "LIST_TARGET_WINDOWS",
+  MOVE_TAB:               "MOVE_TAB",
+  OPEN_QUICK_MOVE_OVERLAY:"OPEN_QUICK_MOVE_OVERLAY",
+  LIST_ALL_TABS:          "LIST_ALL_TABS",
+  JUMP_TO_TAB:            "JUMP_TO_TAB"
 };
 
 const QUICK_MOVE_COMMAND  = "quick-tab-mover";
@@ -143,6 +145,83 @@ async function moveTabByPayload(payload) {
 }
 
 /**
+ * 全ウィンドウの全タブ一覧を返す（windowId 昇順、Quick Mover 自身は除外）。
+ * @param {{tabId?:number}} payload
+ * @returns {Promise<{ok:boolean,message:string,data:object}>}
+ */
+async function listAllTabs(payload = {}) {
+  let sourceTab = null;
+  const sourceTabId = payload && payload.tabId;
+
+  if (Number.isInteger(sourceTabId)) {
+    try { sourceTab = await chrome.tabs.get(sourceTabId); } catch (_) {}
+  }
+  if (!sourceTab || typeof sourceTab.windowId !== "number") {
+    sourceTab = await getCurrentActiveTab();
+  }
+
+  const currentWindowId = sourceTab.windowId;
+  const windows = await chrome.windows.getAll({ populate: true });
+  const result  = [];
+
+  for (const win of windows) {
+    if (!win || isQuickMoverPopupWindow(win)) continue;
+
+    const tabs = Array.isArray(win.tabs)
+      ? win.tabs
+          .filter((t) => t && typeof t.id === "number")
+          .map((t) => ({
+            tabId:      t.id,
+            title:      t.title || "(no title)",
+            favIconUrl: typeof t.favIconUrl === "string" ? t.favIconUrl : "",
+            active:     t.active === true,
+            index:      t.index
+          }))
+      : [];
+
+    result.push({
+      windowId:  win.id,
+      isCurrent: win.id === currentWindowId,
+      tabs
+    });
+  }
+
+  // windowId 昇順でソート
+  result.sort((a, b) => a.windowId - b.windowId);
+
+  return createResponse(true, "OK: all tabs loaded", {
+    currentWindowId,
+    sourceTabId: sourceTab.id,
+    windows: result
+  });
+}
+
+/**
+ * 指定タブへジャンプする（ウィンドウフォーカス + タブアクティブ化）。
+ * @param {{tabId:number,windowId:number}} payload
+ * @returns {Promise<{ok:boolean,message:string,data:object}>}
+ */
+async function jumpToTab(payload) {
+  const tabId    = payload && payload.tabId;
+  const windowId = payload && payload.windowId;
+
+  if (!Number.isInteger(tabId)) {
+    return createResponse(false, "CMD-007: invalid tabId");
+  }
+  if (!Number.isInteger(windowId)) {
+    return createResponse(false, "CMD-007: invalid windowId");
+  }
+
+  try {
+    await chrome.windows.update(windowId, { focused: true });
+    await chrome.tabs.update(tabId, { active: true });
+    return createResponse(true, "OK: jumped to tab", { tabId, windowId });
+  } catch (error) {
+    return createResponse(false, `CMD-008: ${error.message || "jump failed"}`);
+  }
+}
+
+/**
  * タブへメッセージを送信する。
  * @param {number} tabId
  * @param {object} message
@@ -228,6 +307,12 @@ async function handleMessage(message) {
   }
   if (type === MESSAGE_TYPES.MOVE_TAB) {
     return moveTabByPayload(message.payload || {});
+  }
+  if (type === MESSAGE_TYPES.LIST_ALL_TABS) {
+    return listAllTabs(message.payload || {});
+  }
+  if (type === MESSAGE_TYPES.JUMP_TO_TAB) {
+    return jumpToTab(message.payload || {});
   }
 
   return createResponse(false, `CMD-001: unknown message type ${type || "(empty)"}`);

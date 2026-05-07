@@ -7,16 +7,42 @@
     <link rel="stylesheet" href="quickmove.css" />
   </head>
   <body>
-    <main class="quickmove" aria-label="Quick Tab Mover Popup">
-      <header class="quickmove-header">
-        <h1>Quick Tab Mover</h1>
-        <p>↑↓ / 1..9 で選択、Enterで実行、Escで終了</p>
-      </header>
+    <main class="quickmove" aria-label="Quick Tab Mover">
 
-      <section id="target-list" class="target-list" aria-label="移動先一覧"></section>
-      <section id="status" class="status" aria-live="polite">loading...</section>
+      <!-- Section A: ウィンドウ移動 -->
+      <section class="section-block section-a" aria-label="ウィンドウ移動">
+        <header class="section-header">
+          <h2>MOVE TAB TO WINDOW</h2>
+          <p>↑↓ / 1..9 で選択、Enter で移動、Esc で終了</p>
+        </header>
+        <div id="target-list" class="target-list" role="list" aria-label="移動先ウィンドウ一覧"></div>
+      </section>
+
+      <!-- Section B: タブジャンプ -->
+      <section class="section-block section-b" aria-label="タブジャンプ">
+        <header class="section-header">
+          <h2>JUMP TO TAB</h2>
+          <p>a..z / A..Z (Shift) でジャンプ</p>
+        </header>
+        <!-- Phase 2: インクリメンタルサーチ -->
+        <div class="tab-search-wrap">
+          <input
+            id="tab-search"
+            class="tab-search"
+            type="text"
+            placeholder="タブを絞り込む..."
+            aria-label="タブ検索"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+        <div id="tab-list" class="tab-list" role="list" aria-label="タブ一覧"></div>
+      </section>
+
+      <!-- ステータス -->
+      <p id="status" class="status" aria-live="polite">loading...</p>
+
     </main>
-
     <script src="quickmove.js"></script>
   </body>
 </html>

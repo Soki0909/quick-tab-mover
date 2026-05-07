@@ -1,12 +1,23 @@
 :root {
-  --bg: #0f141c;
-  --card: #151e2a;
-  --line: #2f3f55;
-  --text: #d9e7f5;
-  --muted: #99aec4;
-  --accent: #56c2ff;
+  --bg:          #0f141c;
+  --card:        #151e2a;
+  --line:        #2f3f55;
+  --text:        #d9e7f5;
+  --muted:       #99aec4;
+  --accent:      #56c2ff;
   --accent-soft: #183b56;
-  --error: #ff7b72;
+  --error:       #ff7b72;
+  /* Section A 専用 */
+  --sec-a-head-text:  #56c2ff;
+  --sec-a-border:     #1e3f60;
+  /* Section B 専用 */
+  --sec-b-head-text:  #6be09e;
+  --sec-b-border:     #1a4030;
+  /* タブハイライト */
+  --cur-win-color:    #5bbcf7;
+  --cur-tab-color:    #ffe066;
+  --key-badge-bg:     #1e3a5f;
+  --key-badge-text:   #7ec8f0;
 }
 
 * { box-sizing: border-box; }
@@ -25,21 +36,59 @@ html, body {
 
 body { padding: 14px; }
 
+/* ─── メインコンテナ ─── */
 .quickmove {
   border: 1px solid var(--line);
   border-radius: 14px;
   background: rgba(10, 16, 24, 0.92);
   padding: 14px;
   min-height: calc(100vh - 28px);
-  display: grid;
-  grid-template-rows: auto 1fr auto;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
 }
 
-.quickmove-header h1 { margin: 0; font-size: 20px; letter-spacing: 0.04em; }
-.quickmove-header p  { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+/* ─── Section 共通 ─── */
+.section-block {
+  border-radius: 10px;
+  overflow: hidden;
+}
 
-.target-list { overflow: auto; }
+.section-header {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.section-header h2 {
+  margin: 0 0 3px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.section-header p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ─── Section A — Move Tab to Window ─── */
+.section-a {
+  border: 1px solid var(--sec-a-border);
+  background: rgba(14, 24, 38, 0.85);
+}
+
+.section-a .section-header {
+  background: rgba(10, 18, 30, 0.9);
+  border-bottom-color: var(--sec-a-border);
+}
+
+.section-a .section-header h2 { color: var(--sec-a-head-text); }
+
+.target-list {
+  padding: 10px;
+  overflow: auto;
+}
 
 .target-item {
   border: 1px solid var(--line);
@@ -69,5 +118,129 @@ body { padding: 14px; }
 
 .target-item.active .target-title { color: #7ec8e8; }
 
-.status { border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; color: var(--muted); }
+/* ─── Section B — Jump to Tab ─── */
+.section-b {
+  border: 1px solid var(--sec-b-border);
+  background: rgba(10, 20, 16, 0.85);
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.section-b .section-header {
+  background: rgba(8, 18, 14, 0.9);
+  border-bottom-color: var(--sec-b-border);
+  flex-shrink: 0;
+}
+
+.section-b .section-header h2 { color: var(--sec-b-head-text); }
+
+/* Phase 2: 検索ボックス */
+.tab-search-wrap {
+  padding: 8px 10px 4px;
+  flex-shrink: 0;
+}
+
+.tab-search {
+  width: 100%;
+  background: #0d1a14;
+  border: 1px solid var(--sec-b-border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  padding: 5px 10px;
+  outline: none;
+}
+
+.tab-search::placeholder { color: var(--muted); }
+.tab-search:focus { border-color: var(--sec-b-head-text); }
+
+/* タブ一覧スクロール領域 */
+.tab-list {
+  padding: 8px 10px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ウィンドウグループ見出し */
+.tab-win-header {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 6px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.tab-win-header.is-current { color: var(--cur-win-color); }
+
+/* タブ行 */
+.tab-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  margin-bottom: 3px;
+  background: rgba(13, 26, 20, 0.6);
+  transition: background 0.1s;
+}
+
+.tab-row:hover { background: rgba(30, 58, 45, 0.7); }
+
+/* Phase 2: ファビコン */
+.tab-favicon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  object-fit: contain;
+}
+
+/* キーバッジ */
+.tab-key {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--key-badge-bg);
+  color: var(--key-badge-text);
+  flex-shrink: 0;
+  min-width: 22px;
+  text-align: center;
+}
+
+/* タブタイトル */
+.tab-title {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  flex: 1 1 0;
+}
+
+.tab-title.is-active-tab {
+  color: var(--cur-tab-color);
+  font-weight: 600;
+}
+
+/* ウィンドウ区切り線 */
+.tab-win-sep {
+  height: 1px;
+  background: var(--sec-b-border);
+  margin: 6px 0;
+}
+
+/* ステータスバー */
+.status {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
 .status.error { color: var(--error); }
